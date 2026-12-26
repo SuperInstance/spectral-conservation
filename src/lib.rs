@@ -1,28 +1,23 @@
+#![allow(non_snake_case)] // C is the coupling matrix
 //! # Spectral Conservation
 //!
 //! Tracks the spectral first integral I(x) = γ(x) + H(x) in coupled nonlinear
 //! dynamics of the form x_{t+1} = σ(C(x_t) · x_t).
 //!
-//! ## The Discovery
+//! ## The quantity
 //!
-//! The quantity I = spectral_gap + participation_entropy is approximately conserved
-//! along trajectories with CV < 0.03 across thousands of configurations.
-//! The commutator ||[D,C]|| predicts conservation quality with r = 0.965.
-//!
-//! ## Three Regimes
-//!
-//! - **Structural** (rank-1 coupling): I is exactly conserved (algebraic identity)
-//! - **Dynamical** (full-rank, stable shape): CV < 0.015
-//! - **Transitional** (near rank-1): CV 0.03-0.05
-//!
-//! ## Reference
-//!
-//! Forgemaster & Digennaro (2026). "Spectral Near-Conservation in Coupled Nonlinear
-//! Dynamics: An Empirical Discovery with 18 Cycles of Automated Falsification."
+//! I = spectral gap + participation entropy of the positive eigenvalues of C.
+//! It depends on C alone, so it is constant for a fixed coupling and can take
+//! any course for a coupling that changes. The monitor measures how much it
+//! varied; it does not show that it is conserved in general.
 
 use nalgebra::{DMatrix, DVector};
 use serde::{Deserialize, Serialize};
 use std::fmt;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
 
 // ---------------------------------------------------------------------------
 // Core Types
@@ -31,33 +26,37 @@ use std::fmt;
 /// Alert level for conservation monitoring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Alert {
-    /// CV well below threshold (< 0.01)
+    /// Not known: fewer than two values, or a value that is not finite
+    Unknown,
+    /// CV below 0.01 and below the threshold
     None,
-    /// CV approaching threshold (0.01 - 0.03)
+    /// CV from 0.01 up to the threshold
     Warning,
-    /// CV exceeded threshold (> 0.03) — spectral shape broke
+    /// CV at or above the threshold
     Chop,
 }
 
 /// Conservation regime classification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Regime {
-    /// Rank-1 coupling: exact algebraic conservation
+    /// The CV is not known
+    Unknown,
+    /// Participation ratio below 1.5 and CV below 0.015
     Structural,
-    /// Full-rank with stable spectral shape: CV < 0.015
+    /// CV below 0.015
     Dynamical,
-    /// Near rank-1 with shape conflict: CV 0.03-0.05
+    /// CV from 0.015 up to 0.05
     Transitional,
-    /// Conservation broken: CV > 0.05
+    /// CV at or above 0.05
     Degraded,
 }
 
 /// Spectral decomposition result.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpectralState {
-    /// Eigenvalues sorted descending
+    /// Positive eigenvalues, sorted descending
     pub eigenvalues: Vec<f64>,
-    /// Spectral gap γ = λ₁ - λ₂
+    /// Spectral gap γ = λ₁ - λ₂, where λ₂ counts as 0 if it is not positive
     pub gamma: f64,
     /// Participation entropy H = -Σ pᵢ ln(pᵢ)
     pub entropy: f64,
@@ -78,8 +77,8 @@ pub struct ConservationStatus {
     pub mean_i: f64,
     /// Running std of I
     pub std_i: f64,
-    /// Coefficient of variation
-    pub cv: f64,
+    /// Coefficient of variation, or `None` when it is not known
+    pub cv: Option<f64>,
     /// Number of steps tracked
     pub steps: usize,
     /// Current alert level
@@ -102,6 +101,14 @@ pub enum SpectralError {
     NoPositiveEigenvalues,
     /// Eigenvalue decomposition failed
     EigenDecompositionFailed(String),
+    /// The matrix is not square and symmetric
+    NotSymmetric,
+    /// The matrix has a value that is not finite
+    NotFinite,
+    /// A vector or matrix does not have the size of the state
+    SizeMismatch,
+    /// A size or step count is outside what is supported
+    OutOfRange(usize),
 }
 
 impl fmt::Display for SpectralError {
@@ -110,6 +117,10 @@ impl fmt::Display for SpectralError {
             Self::MatrixTooSmall(n) => write!(f, "matrix too small: {}×{}", n, n),
             Self::NoPositiveEigenvalues => write!(f, "no positive eigenvalues"),
             Self::EigenDecompositionFailed(s) => write!(f, "eigenvalue decomposition failed: {}", s),
+            Self::NotSymmetric => write!(f, "matrix is not square and symmetric"),
+            Self::NotFinite => write!(f, "matrix has a value that is not finite"),
+            Self::SizeMismatch => write!(f, "size does not match the state"),
+            Self::OutOfRange(n) => write!(f, "size or step count {} is not supported", n),
         }
     }
 }
@@ -120,6 +131,11 @@ impl std::error::Error for SpectralError {}
 // Core Computations
 // ---------------------------------------------------------------------------
 
+/// Largest matrix size that is decomposed.
+pub const MAX_SIZE: usize = 2048;
+/// Longest trajectory that is run.
+pub const MAX_STEPS: usize = 100_000;
+
 /// Compute spectral state from a symmetric coupling matrix.
 pub fn spectral_state(C: &DMatrix<f64>) -> Result<SpectralState, SpectralError> {
     let n = C.nrows();
@@ -127,33 +143,43 @@ pub fn spectral_state(C: &DMatrix<f64>) -> Result<SpectralState, SpectralError> 
         return Err(SpectralError::MatrixTooSmall(n));
     }
 
-    // Symmetrize (in case of numerical asymmetry)
-    let C_sym = (C + C.transpose()) / 2.0;
+    if n > MAX_SIZE {
+        return Err(SpectralError::OutOfRange(n));
+    }
+    if C.ncols() != n {
+        return Err(SpectralError::NotSymmetric);
+    }
+    if C.iter().any(|v| !v.is_finite()) {
+        return Err(SpectralError::NotFinite);
+    }
+    // Only rounding-sized asymmetry is averaged away.
+    if (C - C.transpose()).amax() > 1e-9 * C.amax() {
+        return Err(SpectralError::NotSymmetric);
+    }
+    let C_sym = (C + C.transpose()) * 0.5;
 
-    // Eigenvalue decomposition
-    let eigen = C_sym.symmetric_eigen();
+    let eigen = C_sym
+        .try_symmetric_eigen(f64::EPSILON, 100 * n * n)
+        .ok_or_else(|| SpectralError::EigenDecompositionFailed("no convergence".into()))?;
     let mut eigenvalues: Vec<f64> = eigen.eigenvalues.iter().copied().collect();
-    eigenvalues.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+    if eigenvalues.iter().any(|v| !v.is_finite()) {
+        return Err(SpectralError::NotFinite);
+    }
+    eigenvalues.sort_by(|a, b| b.total_cmp(a));
 
-    // Filter positive eigenvalues
-    let pos_eigs: Vec<f64> = eigenvalues.iter().filter(|&&e| e > 1e-12).copied().collect();
-    if pos_eigs.len() < 2 {
-        // Check for rank-1 case
-        if pos_eigs.len() == 1 {
-            return Ok(SpectralState {
-                eigenvalues: pos_eigs.clone(),
-                gamma: 0.0,
-                entropy: 0.0,
-                invariant: pos_eigs[0],
-                participation_ratio: 1.0,
-                effective_rank: 1.0,
-            });
-        }
+    // Keep the eigenvalues that are positive beyond rounding.
+    let largest = eigenvalues.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let pos_eigs: Vec<f64> = eigenvalues
+        .iter()
+        .filter(|&&e| e > 1e-12 * largest)
+        .copied()
+        .collect();
+    if pos_eigs.is_empty() {
         return Err(SpectralError::NoPositiveEigenvalues);
     }
 
     // Spectral gap γ = λ₁ - λ₂
-    let gamma = pos_eigs[0] - pos_eigs[1];
+    let gamma = pos_eigs[0] - pos_eigs.get(1).copied().unwrap_or(0.0);
 
     // Participation entropy H = -Σ pᵢ ln(pᵢ)
     let total: f64 = pos_eigs.iter().sum();
@@ -166,14 +192,8 @@ pub fn spectral_state(C: &DMatrix<f64>) -> Result<SpectralState, SpectralError> 
     // Spectral first integral
     let invariant = gamma + entropy;
 
-    // Participation ratio PR = (Σλᵢ)²/(Σλᵢ²)
-    let sum_lambda: f64 = pos_eigs.iter().sum();
-    let sum_lambda_sq: f64 = pos_eigs.iter().map(|e| e * e).sum();
-    let participation_ratio = if sum_lambda_sq > 1e-20 {
-        (sum_lambda * sum_lambda) / sum_lambda_sq
-    } else {
-        1.0
-    };
+    // Participation ratio PR = (Σλᵢ)²/(Σλᵢ²), from the shares to avoid overflow
+    let participation_ratio = 1.0 / probs.iter().map(|p| p * p).sum::<f64>();
 
     // Effective rank
     let effective_rank = participation_ratio;
@@ -189,9 +209,13 @@ pub fn spectral_state(C: &DMatrix<f64>) -> Result<SpectralState, SpectralError> 
 }
 
 /// Compute commutator norm ||[D,C]||_F where D = diag(d).
-pub fn commutator_norm(diag: &DVector<f64>, C: &DMatrix<f64>) -> f64 {
+/// `None` if `C` is not square with the size of `d`.
+pub fn commutator_norm(diag: &DVector<f64>, C: &DMatrix<f64>) -> Option<f64> {
     // D·C - C·D = diag(d)·C - C·diag(d)
     let n = diag.len();
+    if C.nrows() != n || C.ncols() != n {
+        return None;
+    }
     let mut dc = C.clone();
     for i in 0..n {
         for j in 0..n {
@@ -206,7 +230,7 @@ pub fn commutator_norm(diag: &DVector<f64>, C: &DMatrix<f64>) -> f64 {
     }
     let commutator = &dc - &cd;
     // Frobenius norm
-    commutator.iter().map(|x| x * x).sum::<f64>().sqrt()
+    Some(commutator.iter().map(|x| x * x).sum::<f64>().sqrt())
 }
 
 // ---------------------------------------------------------------------------
@@ -249,26 +273,29 @@ impl ConservationMonitor {
         self.i_history.push(state.invariant);
 
         let n = self.i_history.len();
-        let slice_start = if n > self.warmup { self.warmup } else { 0 };
-        let slice = &self.i_history[slice_start..];
-
-        let mean_i = if slice.is_empty() { state.invariant } else { slice.iter().sum::<f64>() / slice.len() as f64 };
-        let std_i = if slice.len() < 2 {
-            0.0
+        // Warmup values are left out once two or more values follow them.
+        let slice_start = if n >= self.warmup + 2 {
+            self.warmup
         } else {
-            let variance = slice.iter().map(|&x| (x - mean_i).powi(2)).sum::<f64>() / (slice.len() - 1) as f64;
-            variance.sqrt()
+            0
         };
-        let cv = if mean_i.abs() > 1e-12 { std_i / mean_i.abs() } else { f64::MAX };
+        let (mean_i, std_i, cv) = spread(&self.i_history[slice_start..]);
 
-        let alert = if cv < 0.01 { Alert::None }
-                    else if cv < self.cv_threshold { Alert::Warning }
-                    else { Alert::Chop };
+        let alert = match cv {
+            None => Alert::Unknown,
+            // A threshold that is NaN is never passed.
+            Some(cv) if cv < self.cv_threshold && cv < 0.01 => Alert::None,
+            Some(cv) if cv < self.cv_threshold => Alert::Warning,
+            Some(_) => Alert::Chop,
+        };
 
-        let regime = if state.effective_rank < 1.5 { Regime::Structural }
-                     else if cv < 0.015 { Regime::Dynamical }
-                     else if cv < 0.05 { Regime::Transitional }
-                     else { Regime::Degraded };
+        let regime = match cv {
+            None => Regime::Unknown,
+            Some(cv) if cv < 0.015 && state.effective_rank < 1.5 => Regime::Structural,
+            Some(cv) if cv < 0.015 => Regime::Dynamical,
+            Some(cv) if cv < 0.05 => Regime::Transitional,
+            Some(_) => Regime::Degraded,
+        };
 
         ConservationStatus {
             spectral: state.clone(),
@@ -291,7 +318,7 @@ impl ConservationMonitor {
     ) -> ConservationStatus {
         let comm = commutator_norm(diag, coupling);
         let mut status = self.step(state);
-        status.commutator_norm = Some(comm);
+        status.commutator_norm = comm;
         status
     }
 
@@ -311,27 +338,41 @@ impl ConservationMonitor {
 // Coupling Dynamics
 // ---------------------------------------------------------------------------
 
+/// Mean, sample standard deviation and coefficient of variation.
+fn spread(values: &[f64]) -> (f64, f64, Option<f64>) {
+    let mean = values.iter().sum::<f64>() / values.len() as f64;
+    if values.len() < 2 {
+        return (mean, 0.0, None);
+    }
+    let var = values.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (values.len() - 1) as f64;
+    let std = var.sqrt();
+    let cv = std / mean.abs();
+    (mean, std, cv.is_finite().then_some(cv))
+}
+
 /// Run a trajectory and track conservation.
+///
+/// Stops with an error at the first coupling that has no spectral state, when a
+/// size does not match the state, or when `steps` is 0 or above [`MAX_STEPS`].
 pub fn run_trajectory(
     initial: &DVector<f64>,
     coupling_fn: &dyn Fn(&DVector<f64>) -> DMatrix<f64>,
     activation: &dyn Fn(&DVector<f64>) -> DVector<f64>,
     steps: usize,
-) -> TrajectoryResult {
+) -> Result<TrajectoryResult, SpectralError> {
+    if steps == 0 || steps > MAX_STEPS {
+        return Err(SpectralError::OutOfRange(steps));
+    }
     let mut monitor = ConservationMonitor::default_threshold();
     let mut x = initial.clone();
     let mut states = Vec::new();
 
     for _t in 0..steps {
         let C = coupling_fn(&x);
-        let state = spectral_state(&C).unwrap_or_else(|_| SpectralState {
-            eigenvalues: vec![],
-            gamma: 0.0,
-            entropy: 0.0,
-            invariant: 0.0,
-            participation_ratio: 0.0,
-            effective_rank: 0.0,
-        });
+        if C.nrows() != x.len() || C.ncols() != x.len() {
+            return Err(SpectralError::SizeMismatch);
+        }
+        let state = spectral_state(&C)?;
 
         let status = monitor.step(&state);
         states.push(status);
@@ -342,23 +383,16 @@ pub fn run_trajectory(
     }
 
     let history = monitor.history().to_vec();
-    let mean = history.iter().sum::<f64>() / history.len() as f64;
-    let std = if history.len() > 1 {
-        let var = history.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / (history.len() - 1) as f64;
-        var.sqrt()
-    } else {
-        0.0
-    };
-    let cv = if mean.abs() > 1e-12 { std / mean.abs() } else { f64::MAX };
+    let (mean, std, cv) = spread(&history);
 
-    TrajectoryResult {
+    Ok(TrajectoryResult {
         states,
         i_history: history,
         final_state: x,
         cv,
         mean_i: mean,
         std_i: std,
-    }
+    })
 }
 
 /// Result of a trajectory simulation.
@@ -367,7 +401,8 @@ pub struct TrajectoryResult {
     pub states: Vec<ConservationStatus>,
     pub i_history: Vec<f64>,
     pub final_state: DVector<f64>,
-    pub cv: f64,
+    /// `None` when not known (a single step)
+    pub cv: Option<f64>,
     pub mean_i: f64,
     pub std_i: f64,
 }
@@ -376,14 +411,14 @@ pub struct TrajectoryResult {
 // Built-in Coupling Functions
 // ---------------------------------------------------------------------------
 
-/// Random static coupling matrix.
+/// Random static symmetric matrix with entries in [-1, 1) / √n.
 pub fn random_coupling(n: usize, seed: u64) -> DMatrix<f64> {
     // Simple deterministic random generation
     let mut state = seed;
     let mut data = Vec::with_capacity(n * n);
     for _ in 0..n * n {
         state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        let val = ((state >> 33) as f64) / (1u64 << 31) as f64 - 1.0;
+        let val = ((state >> 33) as f64) / (1u64 << 30) as f64 - 1.0;
         data.push(val / (n as f64).sqrt());
     }
     let mut C = DMatrix::from_row_slice(n, n, &data);

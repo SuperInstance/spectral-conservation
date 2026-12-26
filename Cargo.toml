@@ -1,12 +1,14 @@
 [package]
 name = "spectral-conservation"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-license = "Apache-2.0"
+license = "MIT"
 authors = ["SuperInstance <forgemaster@superinstance.com>"]
-description = "Spectral first integral I(x) = γ(x) + H(x) conservation tracker for coupled nonlinear dynamics"
+description = "Track I = spectral gap + participation entropy of a symmetric coupling matrix along a trajectory"
 repository = "https://github.com/SuperInstance/spectral-conservation"
 keywords = ["spectral", "conservation", "koopman", "dynamics", "fleet"]
+
+exclude = ["reviews/"]
 
 [dependencies]
 nalgebra = { version = "0.33", default-features = false, features = ["std"] }

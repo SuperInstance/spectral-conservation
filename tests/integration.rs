@@ -1,3 +1,5 @@
+#![allow(non_snake_case)] // C is the coupling matrix
+
 use spectral_conservation::*;
 use nalgebra::{DMatrix, DVector};
 use approx::assert_relative_eq;
@@ -52,7 +54,7 @@ fn test_conservation_monitor() {
         let C = random_coupling(5, 42); // Same coupling = same I
         let state = spectral_state(&C).unwrap();
         let status = monitor.step(&state);
-        assert!(status.cv < 0.001); // Should be near-zero for static coupling
+        assert!(status.cv.unwrap_or(0.0) < 0.001); // Should be near-zero for static coupling
     }
 
     let status = monitor.step(&spectral_state(&random_coupling(5, 42)).unwrap());
@@ -65,7 +67,7 @@ fn test_commutator_norm_identity() {
     let n = 5;
     let diag = DVector::from_element(n, 1.0);
     let C = random_coupling(n, 99);
-    let comm = commutator_norm(&diag, &C);
+    let comm = commutator_norm(&diag, &C).unwrap();
     assert_relative_eq!(comm, 0.0, epsilon = 1e-10);
 }
 
@@ -75,7 +77,7 @@ fn test_commutator_norm_nonzero() {
     let n = 5;
     let diag = DVector::from_vec(vec![1.0, 0.5, 0.1, 0.01, 0.001]);
     let C = random_coupling(n, 99);
-    let comm = commutator_norm(&diag, &C);
+    let comm = commutator_norm(&diag, &C).unwrap();
     assert!(comm > 0.0);
 }
 
@@ -89,10 +91,10 @@ fn test_trajectory_static_coupling() {
         &|_| C_static.clone(),
         &tanh_activation,
         100,
-    );
+    ).unwrap();
 
     // Static coupling → CV should be ~0
-    assert!(result.cv < 0.001, "CV = {} should be ~0 for static coupling", result.cv);
+    assert!(result.cv.unwrap() < 0.001, "CV = {:?} should be ~0 for static coupling", result.cv);
 }
 
 #[test]
@@ -104,12 +106,12 @@ fn test_trajectory_hebbian_coupling() {
         &|x| hebbian_coupling(x, x.len()),
         &tanh_activation,
         100,
-    );
+    ).unwrap();
 
     // Hebbian converges to rank-1 fast → should have low CV
-    println!("Hebbian CV: {}", result.cv);
+    println!("Hebbian CV: {:?}", result.cv);
     // Hebbian with tanh should converge quickly → low CV
-    assert!(result.cv < 0.1, "Hebbian CV = {} should be low", result.cv);
+    assert!(result.cv.unwrap() < 0.1, "Hebbian CV = {:?} should be low", result.cv);
 }
 
 #[test]
@@ -135,6 +137,7 @@ fn test_regime_classification() {
     let C_rank1 = &x * &x.transpose() / 3.0;
     let state = spectral_state(&C_rank1).unwrap();
     let mut monitor = ConservationMonitor::new(0.03);
+    monitor.step(&state);
     let status = monitor.step(&state);
     assert_eq!(status.regime, Regime::Structural);
 
@@ -143,7 +146,7 @@ fn test_regime_classification() {
     let state = spectral_state(&C_full).unwrap();
     let mut monitor2 = ConservationMonitor::new(0.03);
     for _ in 0..20 {
-        let status = monitor2.step(&state);
+        let _ = monitor2.step(&state);
     }
     let status = monitor2.step(&state);
     // Full rank with CV=0 → Dynamical (effective_rank > 1.5)
@@ -162,7 +165,7 @@ fn test_saturation_diagonal() {
     assert!(d[3] < 0.001);
     // Should be between 0 and 1
     for &di in d.iter() {
-        assert!(di >= 0.0 && di <= 1.0);
+        assert!((0.0..=1.0).contains(&di));
     }
 }
 
