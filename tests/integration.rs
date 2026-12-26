@@ -1,8 +1,8 @@
 #![allow(non_snake_case)] // C is the coupling matrix
 
-use spectral_conservation::*;
-use nalgebra::{DMatrix, DVector};
 use approx::assert_relative_eq;
+use nalgebra::{DMatrix, DVector};
+use spectral_conservation::*;
 
 #[test]
 fn test_rank1_exact_conservation() {
@@ -34,7 +34,7 @@ fn test_spectral_state_symmetric() {
 
     // Eigenvalues should be sorted descending
     for i in 1..state.eigenvalues.len() {
-        assert!(state.eigenvalues[i] <= state.eigenvalues[i-1] + 1e-10);
+        assert!(state.eigenvalues[i] <= state.eigenvalues[i - 1] + 1e-10);
     }
 
     // Entropy should be positive
@@ -86,15 +86,14 @@ fn test_trajectory_static_coupling() {
     let x0 = DVector::from_vec(vec![0.5, -0.3, 0.8, -0.1, 0.6]);
     let C_static = random_coupling(5, 42);
 
-    let result = run_trajectory(
-        &x0,
-        &|_| C_static.clone(),
-        &tanh_activation,
-        100,
-    ).unwrap();
+    let result = run_trajectory(&x0, &|_| C_static.clone(), &tanh_activation, 100).unwrap();
 
     // Static coupling → CV should be ~0
-    assert!(result.cv.unwrap() < 0.001, "CV = {:?} should be ~0 for static coupling", result.cv);
+    assert!(
+        result.cv.unwrap() < 0.001,
+        "CV = {:?} should be ~0 for static coupling",
+        result.cv
+    );
 }
 
 #[test]
@@ -106,12 +105,17 @@ fn test_trajectory_hebbian_coupling() {
         &|x| hebbian_coupling(x, x.len()),
         &tanh_activation,
         100,
-    ).unwrap();
+    )
+    .unwrap();
 
     // Hebbian converges to rank-1 fast → should have low CV
     println!("Hebbian CV: {:?}", result.cv);
     // Hebbian with tanh should converge quickly → low CV
-    assert!(result.cv.unwrap() < 0.1, "Hebbian CV = {:?} should be low", result.cv);
+    assert!(
+        result.cv.unwrap() < 0.1,
+        "Hebbian CV = {:?} should be low",
+        result.cv
+    );
 }
 
 #[test]
@@ -150,7 +154,11 @@ fn test_regime_classification() {
     }
     let status = monitor2.step(&state);
     // Full rank with CV=0 → Dynamical (effective_rank > 1.5)
-    assert!(status.spectral.effective_rank > 1.5, "full rank should have effective_rank > 1.5, got {}", status.spectral.effective_rank);
+    assert!(
+        status.spectral.effective_rank > 1.5,
+        "full rank should have effective_rank > 1.5, got {}",
+        status.spectral.effective_rank
+    );
     assert!(matches!(status.regime, Regime::Dynamical));
 }
 
@@ -177,7 +185,7 @@ fn test_attention_coupling() {
     // Should be symmetric
     for i in 0..5 {
         for j in 0..5 {
-            assert_relative_eq!(C[(i,j)], C[(j,i)], epsilon = 1e-10);
+            assert_relative_eq!(C[(i, j)], C[(j, i)], epsilon = 1e-10);
         }
     }
 

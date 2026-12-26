@@ -116,7 +116,9 @@ impl fmt::Display for SpectralError {
         match self {
             Self::MatrixTooSmall(n) => write!(f, "matrix too small: {}×{}", n, n),
             Self::NoPositiveEigenvalues => write!(f, "no positive eigenvalues"),
-            Self::EigenDecompositionFailed(s) => write!(f, "eigenvalue decomposition failed: {}", s),
+            Self::EigenDecompositionFailed(s) => {
+                write!(f, "eigenvalue decomposition failed: {}", s)
+            }
             Self::NotSymmetric => write!(f, "matrix is not square and symmetric"),
             Self::NotFinite => write!(f, "matrix has a value that is not finite"),
             Self::SizeMismatch => write!(f, "size does not match the state"),
@@ -184,7 +186,8 @@ pub fn spectral_state(C: &DMatrix<f64>) -> Result<SpectralState, SpectralError> 
     // Participation entropy H = -Σ pᵢ ln(pᵢ)
     let total: f64 = pos_eigs.iter().sum();
     let probs: Vec<f64> = pos_eigs.iter().map(|&e| e / total).collect();
-    let entropy: f64 = -probs.iter()
+    let entropy: f64 = -probs
+        .iter()
         .filter(|&&p| p > 1e-15)
         .map(|&p| p * p.ln())
         .sum::<f64>();
@@ -274,11 +277,7 @@ impl ConservationMonitor {
 
         let n = self.i_history.len();
         // Warmup values are left out once two or more values follow them.
-        let slice_start = if n >= self.warmup + 2 {
-            self.warmup
-        } else {
-            0
-        };
+        let slice_start = if n >= self.warmup + 2 { self.warmup } else { 0 };
         let (mean_i, std_i, cv) = spread(&self.i_history[slice_start..]);
 
         let alert = match cv {
@@ -417,7 +416,9 @@ pub fn random_coupling(n: usize, seed: u64) -> DMatrix<f64> {
     let mut state = seed;
     let mut data = Vec::with_capacity(n * n);
     for _ in 0..n * n {
-        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         let val = ((state >> 33) as f64) / (1u64 << 30) as f64 - 1.0;
         data.push(val / (n as f64).sqrt());
     }
@@ -447,7 +448,9 @@ pub fn attention_coupling(x: &DVector<f64>, temperature: f64) -> DMatrix<f64> {
     // Softmax per row (simplified)
     let mut C = DMatrix::zeros(n, n);
     for i in 0..n {
-        let row_max = (0..n).map(|j| scores[(i, j)]).fold(f64::NEG_INFINITY, f64::max);
+        let row_max = (0..n)
+            .map(|j| scores[(i, j)])
+            .fold(f64::NEG_INFINITY, f64::max);
         let exps: Vec<f64> = (0..n).map(|j| (scores[(i, j)] - row_max).exp()).collect();
         let sum: f64 = exps.iter().sum();
         for j in 0..n {
