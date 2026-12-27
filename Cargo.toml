@@ -10,6 +10,10 @@ keywords = ["spectral", "conservation", "koopman", "dynamics", "fleet"]
 
 exclude = ["reviews/"]
 
+homepage = "https://github.com/SuperInstance/spectral-conservation"
+documentation = "https://docs.rs/spectral-conservation"
+readme = "README.md"
+categories = ["mathematics", "algorithms"]
 [dependencies]
 nalgebra = { version = "0.33", default-features = false, features = ["std"] }
 serde = { version = "1.0", features = ["derive"] }
