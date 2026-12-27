@@ -110,6 +110,19 @@ Earlier versions of this page reported that I is nearly conserved across thousan
 
 Forgemaster & Digennaro (2026). "Spectral Near-Conservation in Coupled Nonlinear Dynamics: An Empirical Discovery with 18 Cycles of Automated Falsification." Draft.
 
+## Limitations
+
+This is a 0.x research-grade crate: the API may change between minor versions, and it has not been independently audited. Where results are numerical, they are computed in floating point with tolerances, so validate against your own references before relying on them in production.
+
+## Links
+
+- API docs: https://docs.rs/spectral-conservation
+- crates.io: https://crates.io/crates/spectral-conservation
+- Sibling crate: [spectral-prosody](https://crates.io/crates/spectral-prosody)
+- Sibling crate: [spectral-est](https://crates.io/crates/spectral-est)
+- Sibling crate: [spectral-fleet](https://crates.io/crates/spectral-fleet)
+- Sibling crate: [spectral-graph-v2](https://crates.io/crates/spectral-graph-v2)
+
 ## License
 
 MIT
